@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from wordcloud import WordCloud
@@ -7,28 +8,52 @@ from wordcloud import WordCloud
 # ============================================================
 # 1. INPUT
 # ============================================================
+# Every number comes from files written by
+# G15460781_MaxwellTranDangMinhDac_Project.py. Run that script first.
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PROCESSED_DIR = BASE_DIR / "data" / "processed"
 OUTPUT_DIR = BASE_DIR / "charts"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
-changed = pd.read_csv(PROCESSED_DIR / "GOOGL_changed_themes.csv")
-similarity = pd.read_csv(PROCESSED_DIR / "GOOGL_similarity_all.csv")
-theme_centers = pd.read_csv(PROCESSED_DIR / "GOOGL_theme_centers.csv")
+input_files = {
+    "changed": "GOOGL_changed_themes.csv",
+    "similarity": "GOOGL_similarity_all.csv",
+    "theme_centers": "GOOGL_theme_centers.csv",
+    "topic_shares": "GOOGL_topic_shares.csv",
+    "status_counts": "GOOGL_status_counts.csv",
+    "sensitivity_counts": "GOOGL_sensitivity_counts.csv",
+}
+missing = [name for name in input_files.values() if not (PROCESSED_DIR / name).exists()]
+if missing:
+    raise SystemExit(
+        "Missing in data/processed: " + ", ".join(missing)
+        + ". Run src/G15460781_MaxwellTranDangMinhDac_Project.py first."
+    )
 
-# Values from your current Python results.
-topic_shares = pd.DataFrame(
-    [
-        [7.5, 10.3, 8.5, 31.0, 13.2, 19.4, 5.6, 4.5],
-        [7.6, 9.4, 8.7, 33.6, 13.5, 17.9, 5.2, 3.9],
-        [9.0, 8.6, 10.2, 34.0, 14.3, 15.9, 4.3, 3.9],
-        [7.8, 8.6, 9.9, 35.4, 13.8, 15.8, 4.9, 3.9],
-        [7.6, 8.2, 9.2, 35.5, 14.1, 19.0, 4.7, 1.8],
-    ],
-    index=[2021, 2022, 2023, 2024, 2025],
-    columns=range(8),
+changed = pd.read_csv(PROCESSED_DIR / input_files["changed"])
+similarity = pd.read_csv(PROCESSED_DIR / input_files["similarity"])
+theme_centers = pd.read_csv(PROCESSED_DIR / input_files["theme_centers"])
+topic_shares = pd.read_csv(PROCESSED_DIR / input_files["topic_shares"], index_col="Year")
+status_counts = pd.read_csv(PROCESSED_DIR / input_files["status_counts"], index_col="Year")
+sensitivity_counts = pd.read_csv(
+    PROCESSED_DIR / input_files["sensitivity_counts"], index_col="Year"
 )
+topic_shares.columns = topic_shares.columns.astype(int)
+
+# File name of each figure, in the order of results sections 3.1 to 3.5.
+# Change the numbers here if the report orders the figures differently.
+FIGURE_FILES = {
+    "topic_shares": "Figure_1_Topic_Shares",                 # Section 3.1
+    "change_status": "Figure_2_Paragraph_Change_Status",     # Section 3.2
+    "theme_heatmap": "Figure_3_Themes_of_Change",            # Section 3.3
+    "theme_lines": "Figure_4_Theme_Lines",                   # Section 3.3
+    "wordclouds": "Figure_5_Theme_Wordclouds",               # Section 3.4
+    "wordcloud_ai": "Figure_5a_Wordcloud_Theme4_AI",         # slide version of 5(a)
+    "wordcloud_legal": "Figure_5b_Wordcloud_Theme0_Legal",   # slide version of 5(b)
+    "similarity_histogram": "Figure_6_Similarity_Histogram", # Section 3.5
+    "threshold_sensitivity": "Figure_7_Threshold_Sensitivity",  # Section 3.5
+}
 
 # Provisional names: confirm by reading paragraphs in each cluster.
 topic_names = {
@@ -50,26 +75,7 @@ theme_names = {
     4: "AI, products and\nbusiness development",
 }
 
-years = [2022, 2023, 2024, 2025]
-
-status_counts = pd.DataFrame(
-    {
-        "Same": [281, 326, 332, 311],
-        "Revised": [133, 101, 141, 123],
-        "New": [44, 64, 41, 56],
-    },
-    index=years,
-)
-
-# Changed counts under each (New/Revised, Revised/Same) cutoff pair.
-sensitivity_counts = pd.DataFrame(
-    {
-        "Cutoffs: 0.40 / 0.85": [151, 138, 148, 151],
-        "Baseline: 0.50 / 0.90": [177, 165, 182, 179],
-        "Cutoffs: 0.60 / 0.95": [208, 206, 224, 211],
-    },
-    index=years,
-)
+years = sensitivity_counts.index.tolist()   # 2022 to 2025
 
 plt.rcParams.update({
     "font.family": "serif",
@@ -80,8 +86,9 @@ plt.rcParams.update({
 })
 
 
-def save_chart(fig, filename):
+def save_chart(fig, key):
     """Save a publication-quality image and a vector PDF."""
+    filename = FIGURE_FILES[key]
     fig.savefig(
         OUTPUT_DIR / f"{filename}.png",
         dpi=300,
@@ -99,6 +106,9 @@ def save_chart(fig, filename):
 # 2. PROCESS
 # ============================================================
 
+status_counts = status_counts.reindex(
+    index=years, columns=["Same", "Revised", "New"], fill_value=0
+)
 totals = status_counts.sum(axis=1)
 status_percentages = status_counts.div(totals, axis=0) * 100
 
@@ -111,6 +121,19 @@ theme_counts = pd.crosstab(
 )
 
 sensitivity_rates = sensitivity_counts.div(totals, axis=0) * 100
+sensitivity_rates.columns = [
+    f"{'Baseline' if cutoffs == '0.50 / 0.90' else 'Cutoffs'}: {cutoffs}"
+    for cutoffs in sensitivity_rates.columns
+]
+
+# Themes from largest to smallest (total changed paragraphs, FY2022 to FY2025).
+theme_order = theme_counts.sum(axis=1).sort_values(ascending=False).index.tolist()
+theme_colors = {4: "#0072B2", 0: "#D55E00", 3: "#009E73", 2: "#6A3D9A", 1: "#CC79A7"}
+theme_markers = {4: "o", 0: "s", 3: "^", 2: "D", 1: "v"}
+
+
+def plain_name(theme):
+    return theme_names[theme].replace("\n", " ")
 
 
 # ============================================================
@@ -122,28 +145,29 @@ sensitivity_rates = sensitivity_counts.div(totals, axis=0) * 100
 fig, ax = plt.subplots(figsize=(8, 5))
 
 values = topic_shares.T.to_numpy()
+vmax = max(40, np.ceil(values.max() / 10) * 10)
 
 heatmap = ax.imshow(
     values,
     cmap="Blues",
     aspect="auto",
     vmin=0,
-    vmax=40,
+    vmax=vmax,
 )
 
-ax.set_xticks(range(5))
+ax.set_xticks(range(len(topic_shares.index)))
 ax.set_xticklabels(topic_shares.index)
-ax.set_yticks(range(8))
-ax.set_yticklabels([topic_names[i] for i in range(8)])
+ax.set_yticks(range(len(topic_shares.columns)))
+ax.set_yticklabels([topic_names.get(t, f"Topic {t}") for t in topic_shares.columns])
 ax.set_xlabel("Fiscal year")
 
-for row in range(8):
-    for col in range(5):
+for row in range(values.shape[0]):
+    for col in range(values.shape[1]):
         value = values[row, col]
         ax.text(
             col, row, f"{value:.1f}",
             ha="center", va="center",
-            color="white" if value >= 22 else "black",
+            color="white" if value >= vmax * 0.55 else "black",
         )
 
 fig.colorbar(
@@ -151,7 +175,7 @@ fig.colorbar(
 )
 
 fig.tight_layout()
-save_chart(fig, "Figure_1_Topic_Shares")
+save_chart(fig, "topic_shares")
 
 
 # FIGURE 2: Same, Revised and New paragraph shares
@@ -198,10 +222,10 @@ ax.legend(
 )
 
 fig.tight_layout()
-save_chart(fig, "Figure_2_Paragraph_Change_Status")
+save_chart(fig, "change_status")
 
 
-# FIGURE 3: Themes of changed paragraphs
+# FIGURE 3: Themes of changed paragraphs (heatmap)
 fig, ax = plt.subplots(figsize=(8, 4.8))
 
 values = theme_counts.to_numpy()
@@ -234,10 +258,111 @@ fig.colorbar(
 )
 
 fig.tight_layout()
-save_chart(fig, "Figure_3_Themes_of_Change")
+save_chart(fig, "theme_heatmap")
 
 
-# FIGURE 4: Sensitivity to similarity thresholds
+# FIGURE 4: Changed paragraphs by theme (line chart)
+fig, ax = plt.subplots(figsize=(6.5, 4.2))
+
+for theme in theme_order:
+    ax.plot(
+        years,
+        theme_counts.loc[theme, years],
+        label=plain_name(theme),
+        color=theme_colors[theme],
+        marker=theme_markers[theme],
+        linewidth=2,
+    )
+
+ax.set_xticks(years)
+ax.set_xlabel("Fiscal year")
+ax.set_ylabel("Number of changed paragraphs")
+ax.set_ylim(0, None)
+ax.grid(axis="y", alpha=0.25)
+ax.legend(
+    loc="upper center",
+    bbox_to_anchor=(0.5, -0.18),
+    ncol=2,
+    frameon=False,
+    fontsize=9,
+)
+
+fig.tight_layout()
+save_chart(fig, "theme_lines")
+
+
+# FIGURE 5: Word clouds of two themes (term weights at each theme's cluster center)
+def theme_cloud(theme, max_words):
+    weights = {
+        term: weight
+        for term, weight in zip(theme_centers.columns, theme_centers.iloc[theme])
+        if weight > 0
+    }
+    return WordCloud(
+        width=1300,
+        height=600,
+        background_color="white",
+        max_words=max_words,
+        random_state=0,
+        prefer_horizontal=1.0,
+        color_func=lambda *args, **kwargs: theme_colors[theme],
+    ).generate_from_frequencies(weights)
+
+
+# Both themes in one figure, for the report.
+fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.6))
+for ax, theme, panel in zip(axes, [4, 0], ["(a)", "(b)"]):
+    ax.imshow(theme_cloud(theme, 40), interpolation="bilinear")
+    ax.axis("off")
+    ax.set_title(f"{panel} Theme {theme}: {plain_name(theme)}", fontsize=8)
+
+fig.tight_layout()
+save_chart(fig, "wordclouds")
+
+# One picture per theme, for the theme slides.
+for theme, key in [(4, "wordcloud_ai"), (0, "wordcloud_legal")]:
+    fig, ax = plt.subplots(figsize=(6.5, 3))
+    ax.imshow(theme_cloud(theme, 50), interpolation="bilinear")
+    ax.axis("off")
+    fig.tight_layout()
+    save_chart(fig, key)
+
+
+# FIGURE 6: Where the two cutoffs fall in the similarity distribution
+fig, ax = plt.subplots(figsize=(6.5, 3.5))
+
+ax.hist(
+    similarity["Best_Similarity"].dropna(),
+    bins=40,
+    range=(0, 1),
+    color="#377EB8",
+    edgecolor="white",
+    linewidth=0.4,
+)
+
+for cutoff in (0.5, 0.9):
+    ax.axvline(cutoff, color="#D55E00", linestyle="--", linewidth=1.5)
+    ax.annotate(
+        f"Cutoff {cutoff:.2f}",
+        xy=(cutoff, 1),
+        xycoords=("data", "axes fraction"),
+        xytext=(-4, -4),
+        textcoords="offset points",
+        ha="right",
+        va="top",
+        fontsize=9,
+    )
+
+ax.set_xlim(0, 1)
+ax.set_xlabel("Best similarity to the previous year's report")
+ax.set_ylabel("Number of paragraphs")
+ax.grid(axis="y", alpha=0.25)
+
+fig.tight_layout()
+save_chart(fig, "similarity_histogram")
+
+
+# FIGURE 7: Sensitivity to similarity thresholds (Revised cutoff / Same cutoff)
 fig, ax = plt.subplots(figsize=(6.5, 4.5))
 
 line_colors = ["#009E73", "#0072B2", "#D55E00"]
@@ -270,122 +395,18 @@ for label, color, marker in zip(
 ax.set_xticks(years)
 ax.set_xlabel("Fiscal year")
 ax.set_ylabel("Changed paragraphs (%)")
-ax.set_ylim(0, 55)
-ax.grid(axis="y", alpha=0.25)
-ax.legend(loc="lower left", frameon=False, fontsize=9)
-
-fig.tight_layout()
-save_chart(fig, "Figure_4_Threshold_Sensitivity")
-
-# Fixed color and marker for each theme, in order of theme size.
-theme_order = [4, 0, 3, 2, 1]
-theme_colors = {4: "#0072B2", 0: "#D55E00", 3: "#009E73", 2: "#6A3D9A", 1: "#CC79A7"}
-theme_markers = {4: "o", 0: "s", 3: "^", 2: "D", 1: "v"}
-
-
-def plain_name(theme):
-    return theme_names[theme].replace("\n", " ")
-
-
-# FIGURE 3: Where the two cutoffs fall in the similarity distribution
-fig, ax = plt.subplots(figsize=(6.5, 3.5))
-
-ax.hist(
-    similarity["Best_Similarity"].dropna(),
-    bins=40,
-    range=(0, 1),
-    color="#377EB8",
-    edgecolor="white",
-    linewidth=0.4,
-)
-
-for cutoff in (0.5, 0.9):
-    ax.axvline(cutoff, color="#D55E00", linestyle="--", linewidth=1.5)
-    ax.annotate(
-        f"Cutoff {cutoff:.2f}",
-        xy=(cutoff, 1),
-        xycoords=("data", "axes fraction"),
-        xytext=(-4, -4),
-        textcoords="offset points",
-        ha="right",
-        va="top",
-        fontsize=9,
-    )
-
-ax.set_xlim(0, 1)
-ax.set_xlabel("Best similarity to the previous year's report")
-ax.set_ylabel("Number of paragraphs")
-ax.grid(axis="y", alpha=0.25)
-
-fig.tight_layout()
-save_chart(fig, "Figure_3_Similarity_Histogram")
-
-
-# FIGURE 4: Changed paragraphs by theme (line chart)
-fig, ax = plt.subplots(figsize=(6.5, 4.2))
-
-for theme in theme_order:
-    ax.plot(
-        years,
-        theme_counts.loc[theme, years],
-        label=plain_name(theme),
-        color=theme_colors[theme],
-        marker=theme_markers[theme],
-        linewidth=2,
-    )
-
-ax.set_xticks(years)
-ax.set_xlabel("Fiscal year")
-ax.set_ylabel("Number of changed paragraphs")
-ax.set_ylim(0, None)
+ax.set_ylim(0, max(55, sensitivity_rates.to_numpy().max() + 8))
 ax.grid(axis="y", alpha=0.25)
 ax.legend(
-    loc="upper center",
-    bbox_to_anchor=(0.5, -0.18),
-    ncol=2,
+    loc="lower center",
+    bbox_to_anchor=(0.5, 1.01),
+    ncol=3,
     frameon=False,
-    fontsize=9,
+    fontsize=8.5,
 )
 
 fig.tight_layout()
-save_chart(fig, "Figure_4_Theme_Lines")
-
-
-# FIGURE 5: Word clouds of two themes (term weights at each theme's cluster center)
-def theme_cloud(theme, max_words):
-    weights = {
-        term: weight
-        for term, weight in zip(theme_centers.columns, theme_centers.iloc[theme])
-        if weight > 0
-    }
-    return WordCloud(
-        width=1300,
-        height=600,
-        background_color="white",
-        max_words=max_words,
-        random_state=0,
-        prefer_horizontal=1.0,
-        color_func=lambda *args, **kwargs: theme_colors[theme],
-    ).generate_from_frequencies(weights)
-
-
-# One picture per theme, for the theme slides.
-for theme, label in [(4, "AI"), (0, "Legal")]:
-    fig, ax = plt.subplots(figsize=(6.5, 3))
-    ax.imshow(theme_cloud(theme, 50), interpolation="bilinear")
-    ax.axis("off")
-    fig.tight_layout()
-    save_chart(fig, f"Figure_5_Wordcloud_Theme{theme}_{label}")
-
-# Both themes in one figure, for the report.
-fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.6))
-for ax, theme, panel in zip(axes, [4, 0], ["(a)", "(b)"]):
-    ax.imshow(theme_cloud(theme, 40), interpolation="bilinear")
-    ax.axis("off")
-    ax.set_title(f"{panel} Theme {theme}: {plain_name(theme)}", fontsize=8)
-
-fig.tight_layout()
-save_chart(fig, "Figure_5_Theme_Wordclouds")
+save_chart(fig, "threshold_sensitivity")
 
 print(f"Charts saved to: {OUTPUT_DIR}")
 plt.show()

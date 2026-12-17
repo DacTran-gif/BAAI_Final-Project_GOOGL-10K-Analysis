@@ -115,16 +115,22 @@ for t in range(n_themes):
     print(f"\n[Theme {t} | FY{changed['Year'].iloc[closest]}]")
     print(changed["Paragraph"].iloc[closest][:500] + "...")
 
-print("\n=== SECTION 3.5: THRESHOLD SENSITIVITY TEST ===")
+print("\n=== SECTION 3.5a: THRESHOLD SENSITIVITY TEST ===")
+sensitivity_counts = pd.DataFrame(index=years[1:])
 for low_th, high_th in [(0.4, 0.85), (0.5, 0.9), (0.6, 0.95)]:
     alt = np.where(
         df["Best_Similarity"] >= high_th,
         "Same",
         np.where(df["Best_Similarity"] >= low_th, "Revised", "New"),
     )
-    alt[df["Year"] == years[0]] = "First year"
+    alt[(df["Year"] == years[0]).to_numpy()] = "First year"
     print(f"\nThresholds (Revised >= {low_th}, Same >= {high_th}):")
     print(pd.crosstab(df["Year"], alt))
+
+    is_changed = pd.Series(np.isin(alt, ["Revised", "New"]), index=df.index)
+    sensitivity_counts[f"{low_th:.2f} / {high_th:.2f}"] = (
+        is_changed.groupby(df["Year"]).sum().reindex(years[1:])
+    )
 
 # Inputs for the histogram and the word cloud, read later by the figure section.
 df[["Year", "Best_Similarity"]].to_csv(PROCESSED_DIR / "GOOGL_similarity_all.csv", index=False)
@@ -132,7 +138,7 @@ pd.DataFrame(theme_model.cluster_centers_, columns=words2).to_csv(
     PROCESSED_DIR / "GOOGL_theme_centers.csv", index=False
 )
 
-print("\n=== SECTION 3.5: PARAGRAPHS RELABELLED BY ONE CUTOFF CHANGE ===")
+print("\n=== SECTION 3.5b: PARAGRAPHS RELABELLED BY ONE CUTOFF CHANGE ===")
 sim = df["Best_Similarity"].dropna()
 for low_edge, high_edge, move in [
     (0.40, 0.50, "New becomes Revised if the New cutoff falls to 0.40"),
@@ -144,7 +150,7 @@ for low_edge, high_edge, move in [
     print(f"Similarity {low_edge:.2f} to {high_edge:.2f}: {n_moved} paragraphs ({move})")
 print(f"At or above 0.90: {(sim >= 0.9).sum()} of {len(sim)} ({(sim >= 0.9).mean() * 100:.1f}%)")
 
-print("\n=== SECTION 3.5: ONE CUTOFF CHANGED AT A TIME ===")
+print("\n=== SECTION 3.5c: ONE CUTOFF CHANGED AT A TIME ===")
 compared = df[df["Year"] != years[0]]
 for low_th, high_th in [(0.4, 0.9), (0.6, 0.9), (0.5, 0.85), (0.5, 0.95)]:
     alt = np.where(
@@ -164,3 +170,10 @@ for low_th, high_th in [(0.4, 0.9), (0.6, 0.9), (0.5, 0.85), (0.5, 0.95)]:
 # Save all changed paragraphs with their Theme and Status for Chapter 4 reading & quotes
 changed.to_csv(PROCESSED_DIR / "GOOGL_changed_themes.csv", index=False)
 print(f"\nSaved full changed paragraphs to {PROCESSED_DIR / 'GOOGL_changed_themes.csv'}")
+
+# Tables read by GOOGL_changed_themes.py, so every figure matches this run
+topic_share.to_csv(PROCESSED_DIR / "GOOGL_topic_shares.csv")
+status_counts.to_csv(PROCESSED_DIR / "GOOGL_status_counts.csv")
+sensitivity_counts.index.name = "Year"
+sensitivity_counts.to_csv(PROCESSED_DIR / "GOOGL_sensitivity_counts.csv")
+print(f"Saved topic shares, status counts and sensitivity counts to {PROCESSED_DIR}")
