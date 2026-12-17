@@ -1,0 +1,2 @@
+# Exclude the raw SEC 10-K filings from GitHub language statistics
+*.htm linguist-vendored
