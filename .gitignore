@@ -2,7 +2,6 @@
 .venv/
 venv/
 env/
-term_project/
 
 # Python cache
 __pycache__/
@@ -16,4 +15,3 @@ __pycache__/
 
 # Archives
 *.zip
-

@@ -1,5 +1,10 @@
+from pathlib import Path
 import time
 import requests
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+RAW_DIR = BASE_DIR / "data" / "raw"
+RAW_DIR.mkdir(parents=True, exist_ok=True)
 
 # SEC EDGAR requires a User-Agent header with a name/contact email
 headers = {"User-Agent": "YourName your_email@example.com"}
@@ -13,6 +18,6 @@ reports = {
 
 for year, url in reports.items():
     html_text = requests.get(url, headers=headers).text
-    with open(f"GOOGL_{year}.htm", "w", encoding="utf-8") as f:
+    with open(RAW_DIR / f"GOOGL_{year}.htm", "w", encoding="utf-8") as f:
         f.write(html_text)
     time.sleep(2)

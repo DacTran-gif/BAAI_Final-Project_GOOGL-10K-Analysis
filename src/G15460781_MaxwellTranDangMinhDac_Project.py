@@ -1,3 +1,4 @@
+from pathlib import Path
 import warnings
 import numpy as np
 import pandas as pd
@@ -7,11 +8,16 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+BASE_DIR = Path(__file__).resolve().parent.parent
+RAW_DIR = BASE_DIR / "data" / "raw"
+PROCESSED_DIR = BASE_DIR / "data" / "processed"
+PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+
 years = [2021, 2022, 2023, 2024, 2025]
 rows = []
 
 for year in years:
-    with open(f"GOOGL_{year}.htm", encoding="utf-8") as f:
+    with open(RAW_DIR / f"GOOGL_{year}.htm", encoding="utf-8") as f:
         html_text = f.read()
     soup = BeautifulSoup(html_text, "html.parser")
     for line in soup.get_text("\n").split("\n"):
@@ -120,6 +126,41 @@ for low_th, high_th in [(0.4, 0.85), (0.5, 0.9), (0.6, 0.95)]:
     print(f"\nThresholds (Revised >= {low_th}, Same >= {high_th}):")
     print(pd.crosstab(df["Year"], alt))
 
+# Inputs for the histogram and the word cloud, read later by the figure section.
+df[["Year", "Best_Similarity"]].to_csv(PROCESSED_DIR / "GOOGL_similarity_all.csv", index=False)
+pd.DataFrame(theme_model.cluster_centers_, columns=words2).to_csv(
+    PROCESSED_DIR / "GOOGL_theme_centers.csv", index=False
+)
+
+print("\n=== SECTION 3.5: PARAGRAPHS RELABELLED BY ONE CUTOFF CHANGE ===")
+sim = df["Best_Similarity"].dropna()
+for low_edge, high_edge, move in [
+    (0.40, 0.50, "New becomes Revised if the New cutoff falls to 0.40"),
+    (0.50, 0.60, "Revised becomes New if the New cutoff rises to 0.60"),
+    (0.85, 0.90, "Revised becomes Same if the Same cutoff falls to 0.85"),
+    (0.90, 0.95, "Same becomes Revised if the Same cutoff rises to 0.95"),
+]:
+    n_moved = int(((sim >= low_edge) & (sim < high_edge)).sum())
+    print(f"Similarity {low_edge:.2f} to {high_edge:.2f}: {n_moved} paragraphs ({move})")
+print(f"At or above 0.90: {(sim >= 0.9).sum()} of {len(sim)} ({(sim >= 0.9).mean() * 100:.1f}%)")
+
+print("\n=== SECTION 3.5: ONE CUTOFF CHANGED AT A TIME ===")
+compared = df[df["Year"] != years[0]]
+for low_th, high_th in [(0.4, 0.9), (0.6, 0.9), (0.5, 0.85), (0.5, 0.95)]:
+    alt = np.where(
+        compared["Best_Similarity"] >= high_th,
+        "Same",
+        np.where(compared["Best_Similarity"] >= low_th, "Revised", "New"),
+    )
+    table = pd.crosstab(compared["Year"], alt).reindex(
+        columns=["Same", "Revised", "New"], fill_value=0
+    )
+    table["Change_rate_pct"] = (
+        (table["Revised"] + table["New"]) / table[["Same", "Revised", "New"]].sum(axis=1) * 100
+    ).round(1)
+    print(f"\nThresholds (Revised >= {low_th}, Same >= {high_th}):")
+    print(table)
+
 # Save all changed paragraphs with their Theme and Status for Chapter 4 reading & quotes
-changed.to_csv("GOOGL_changed_themes.csv", index=False)
-print("\nSaved full changed paragraphs to GOOGL_changed_themes.csv")
+changed.to_csv(PROCESSED_DIR / "GOOGL_changed_themes.csv", index=False)
+print(f"\nSaved full changed paragraphs to {PROCESSED_DIR / 'GOOGL_changed_themes.csv'}")

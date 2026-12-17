@@ -2,16 +2,20 @@ from pathlib import Path
 
 import pandas as pd
 import matplotlib.pyplot as plt
+from wordcloud import WordCloud
 
 # ============================================================
 # 1. INPUT
 # ============================================================
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
+PROCESSED_DIR = BASE_DIR / "data" / "processed"
 OUTPUT_DIR = BASE_DIR / "charts"
 OUTPUT_DIR.mkdir(exist_ok=True)
 
-changed = pd.read_csv(BASE_DIR / "GOOGL_changed_themes.csv")
+changed = pd.read_csv(PROCESSED_DIR / "GOOGL_changed_themes.csv")
+similarity = pd.read_csv(PROCESSED_DIR / "GOOGL_similarity_all.csv")
+theme_centers = pd.read_csv(PROCESSED_DIR / "GOOGL_theme_centers.csv")
 
 # Values from your current Python results.
 topic_shares = pd.DataFrame(
@@ -272,6 +276,116 @@ ax.legend(loc="lower left", frameon=False, fontsize=9)
 
 fig.tight_layout()
 save_chart(fig, "Figure_4_Threshold_Sensitivity")
+
+# Fixed color and marker for each theme, in order of theme size.
+theme_order = [4, 0, 3, 2, 1]
+theme_colors = {4: "#0072B2", 0: "#D55E00", 3: "#009E73", 2: "#6A3D9A", 1: "#CC79A7"}
+theme_markers = {4: "o", 0: "s", 3: "^", 2: "D", 1: "v"}
+
+
+def plain_name(theme):
+    return theme_names[theme].replace("\n", " ")
+
+
+# FIGURE 3: Where the two cutoffs fall in the similarity distribution
+fig, ax = plt.subplots(figsize=(6.5, 3.5))
+
+ax.hist(
+    similarity["Best_Similarity"].dropna(),
+    bins=40,
+    range=(0, 1),
+    color="#377EB8",
+    edgecolor="white",
+    linewidth=0.4,
+)
+
+for cutoff in (0.5, 0.9):
+    ax.axvline(cutoff, color="#D55E00", linestyle="--", linewidth=1.5)
+    ax.annotate(
+        f"Cutoff {cutoff:.2f}",
+        xy=(cutoff, 1),
+        xycoords=("data", "axes fraction"),
+        xytext=(-4, -4),
+        textcoords="offset points",
+        ha="right",
+        va="top",
+        fontsize=9,
+    )
+
+ax.set_xlim(0, 1)
+ax.set_xlabel("Best similarity to the previous year's report")
+ax.set_ylabel("Number of paragraphs")
+ax.grid(axis="y", alpha=0.25)
+
+fig.tight_layout()
+save_chart(fig, "Figure_3_Similarity_Histogram")
+
+
+# FIGURE 4: Changed paragraphs by theme (line chart)
+fig, ax = plt.subplots(figsize=(6.5, 4.2))
+
+for theme in theme_order:
+    ax.plot(
+        years,
+        theme_counts.loc[theme, years],
+        label=plain_name(theme),
+        color=theme_colors[theme],
+        marker=theme_markers[theme],
+        linewidth=2,
+    )
+
+ax.set_xticks(years)
+ax.set_xlabel("Fiscal year")
+ax.set_ylabel("Number of changed paragraphs")
+ax.set_ylim(0, None)
+ax.grid(axis="y", alpha=0.25)
+ax.legend(
+    loc="upper center",
+    bbox_to_anchor=(0.5, -0.18),
+    ncol=2,
+    frameon=False,
+    fontsize=9,
+)
+
+fig.tight_layout()
+save_chart(fig, "Figure_4_Theme_Lines")
+
+
+# FIGURE 5: Word clouds of two themes (term weights at each theme's cluster center)
+def theme_cloud(theme, max_words):
+    weights = {
+        term: weight
+        for term, weight in zip(theme_centers.columns, theme_centers.iloc[theme])
+        if weight > 0
+    }
+    return WordCloud(
+        width=1300,
+        height=600,
+        background_color="white",
+        max_words=max_words,
+        random_state=0,
+        prefer_horizontal=1.0,
+        color_func=lambda *args, **kwargs: theme_colors[theme],
+    ).generate_from_frequencies(weights)
+
+
+# One picture per theme, for the theme slides.
+for theme, label in [(4, "AI"), (0, "Legal")]:
+    fig, ax = plt.subplots(figsize=(6.5, 3))
+    ax.imshow(theme_cloud(theme, 50), interpolation="bilinear")
+    ax.axis("off")
+    fig.tight_layout()
+    save_chart(fig, f"Figure_5_Wordcloud_Theme{theme}_{label}")
+
+# Both themes in one figure, for the report.
+fig, axes = plt.subplots(1, 2, figsize=(6.5, 2.6))
+for ax, theme, panel in zip(axes, [4, 0], ["(a)", "(b)"]):
+    ax.imshow(theme_cloud(theme, 40), interpolation="bilinear")
+    ax.axis("off")
+    ax.set_title(f"{panel} Theme {theme}: {plain_name(theme)}", fontsize=8)
+
+fig.tight_layout()
+save_chart(fig, "Figure_5_Theme_Wordclouds")
 
 print(f"Charts saved to: {OUTPUT_DIR}")
 plt.show()
